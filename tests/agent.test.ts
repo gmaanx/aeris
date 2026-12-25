@@ -5,7 +5,7 @@ import type { GroupConfig, IncomingMessage } from "../src/shared/types.js";
 
 const message = (overrides: Partial<IncomingMessage> = {}): IncomingMessage => ({
   id: "msg-1", groupId: "g-1", senderId: "u-2", senderIsSelf: false,
-  isGroup: true, text: "Xin chào", timestamp: Date.now(), mentionOwner: false,
+  isGroup: true, text: "Xin chào", timestamp: Date.now(), mentionOwner: true,
   ...overrides,
 });
 const group = (overrides: Partial<GroupConfig> = {}): GroupConfig => ({
@@ -106,5 +106,29 @@ describe("Aeris fail-closed event engine", () => {
     await agent.start(); agent.setGlobal(true); agent.setGroup(group({ mode: "RULE" }));
     await agent.handle(message());
     expect(decide).not.toHaveBeenCalled(); expect(gateway.sent).toHaveLength(0);
+  });
+
+  it("durably claims message IDs before deciding", async () => {
+    let claimed = false;
+    const decide = vi.fn(async () => ({ action: "REPLY" as const, reason: "test", text: "ok" }));
+    const gateway = new MockGateway();
+    const agent = new AgentEngine(gateway, { decide, processed: { claimMessage: () => { if (claimed) return false; claimed = true; return true; } } });
+    await agent.start(); agent.setGlobal(true); agent.setGroup(group());
+    await agent.handle(message());
+    expect(decide).toHaveBeenCalledTimes(1);
+  });
+
+  it("human takeover prevents a reply and cancels in-flight work", async () => {
+    let active = false;
+    let finish!: (value: { action: "REPLY"; reason: string; text: string }) => void;
+    const decide = vi.fn(() => new Promise<{ action: "REPLY"; reason: string; text: string }>((resolve) => { finish = resolve; }));
+    const { gateway, agent } = setup(decide);
+    const engine = new AgentEngine(gateway, { decide, takeover: { isActive: () => active, take: () => { active = true; }, resume: () => { active = false; } } });
+    await engine.start(); engine.setGlobal(true); engine.setGroup(group());
+    const task = engine.handle(message());
+    engine.takeover("g-1", 60_000);
+    finish({ action: "REPLY", reason: "late", text: "too late" });
+    await task;
+    expect(gateway.sent).toHaveLength(0);
   });
 });

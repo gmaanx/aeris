@@ -3,46 +3,48 @@
 Updated: 2026-12-25 (Asia/Saigon)
 
 ## Current phase
-Phase 1 foundation and a minimal functional mock-backed mobile dashboard are implemented; the Zalo integration, AI providers and production deployment remain unimplemented. No real account actions have occurred.
+Aeris v0.2 offline-feasible foundation is implemented. Live Zalo/provider calls, browser E2E, pilot, and deployment remain unverified. No real account actions were performed.
 
 ## Workspace and toolchain
-Workspace was empty and not a Git repository. Environment: Node.js v22.14.0, npm 10.9.2. Aeris dependency manifest now requires Node >=22.12. Versions resolve from manifest ranges; lockfile exists.
+- Workspace: `D:\gmpty\aeris`; Node.js v22.14.0, npm 10.9.2.
+- Version: 0.2.0. Runtime dependencies include ZCA-JS 2.4.0, Groq SDK and Gemini SDK.
+- TypeScript uses ESNext/bundler resolution because zca-js 2.4.0 root declaration shim fails under NodeNext.
+- `.env` loads at startup; process environment overrides file. Production requires strong admin password and session key, and binds only loopback.
+- Single SQLite connection used by app and closed on graceful shutdown.
 
-## Completed
-- Preflight report in `docs/PREFLIGHT.md` with sources, risks, and pilot gates.
-- Strict TypeScript ESM project setup, build/typecheck/test scripts.
-- Mock gateway abstraction, normalized message types, fail-closed event engine, group whitelist, global activation/Kill Switch, dedupe, bounded pending/seen state, pre-send revalidation, no retry for unknown outcome, automation label.
-- SQLite WAL store/schema plus persistent group repository and AES-256-GCM session envelope primitive.
-- Zod environment config and minimum production secret checks; refuses `0.0.0.0` bind.
-- Authenticated Fastify status/start/pause/kill/group list/update API (session cookie, rate limits, Helmet, request validation) backed by SQLite group repository. This is an early internal API, not deployment-reviewed auth.
-- Minimal mobile-first Aeris dashboard with sign-in, live state, pause/start/kill, group mode controls, manifest, icon, static-only service worker; compiled assets are served by the Fastify process.
-- Admin login uses scrypt password hash, HttpOnly/SameSite strict cookie, in-memory expiring session, login attempt throttling, origin check on unsafe requests. Session resets on restart. Not yet reviewed as deployment-grade auth.
-- README and this state file.
+## Implemented
+- Mock and real ZCA-JS adapter, selected with `AERIS_GATEWAY=mock|zalo`, default mock and no silent fallback.
+- ZCA QR callbacks/expiration, AES-GCM encrypted session restore, group list/info sync, message event normalization, best-effort reconnect events, quote-field cache and SDK logout. No real account tested.
+- Deterministic silence/sensitive/injection handling; structured AI decision validation; Groq/Gemini adapters, provider timeout/circuit cooldown/fallback, configurable models, bounded requests and cost blocks. External AI disabled; zero budget blocks by default.
+- Durable processed IDs, outbound outcomes, isolated context, approvals with expiry, takeover state, audit logs, retention cleanup and SQLite WAL.
+- Fail-closed group auth, global kill/pause, config revisions, pending cancellation, rate caps, no blind send retry, automation label.
+- Dashboard controls for status, group search/sync/modes/takeover/context clear, QR/login/reconnect/logout, approvals and sanitized event logs. PWA static caching excludes APIs.
+- Cookie session auth with scrypt, HttpOnly/SameSite, expiring in-memory sessions, rate limiting, CSRF token and origin validation.
+- Windows batch workflows; Linux systemd/install/update/rollback/backup/restore scripts; GitHub Actions CI.
 
-## Verified risks/decisions
-- ZCA-JS is unofficial, explicitly warns of account restriction risk. Docs demonstrate QR, group listing, message listener, self flag, send, quote; there is no verified recovery guarantee, and mobile/server concurrency is unknown. One listener per account documented.
-- Upstream open reports at snapshot include libzproto sync compatibility and declaration resolution; avoid history/sync feature until resolved. Detailed references in `docs/PREFLIGHT.md`.
-- AI stays disabled and no provider integration exists. Current Gemini official details were not accessible for verification. Groq data policy requires owner consent and careful retention review.
-- No cloud resources, paid services, real login, or live message sending were used.
+## Research and key caveats
+- See `docs/PREFLIGHT.md`. ZCA-JS is unofficial and carries account restriction risk. SDK listener reconnect behavior is best effort; mobile coexistence and session expiry are not guaranteed. No live login, sending, or capability trial.
+- Gemini current model/pricing/privacy details were not verified in this environment; `GEMINI_MODEL` must be owner-configured. Groq can temporarily log inference content up to 30 days for reliability/abuse unless ZDR is set. Require consent before enabling group AI.
+- Groq cost estimate only covers verified production OSS 20B/120B IDs; unknown model cost is unpriced. Zero paid budget defaults remain.
+- Tailscale/Oracle hosting availability and service/plan eligibility are owner-dependent; no account/resource provisioned.
 
-## Latest actual verification
-- `npm run typecheck`: passed.
-- `npm test`: passed; 4 test files, 14 tests.
-- `npm run build:dashboard`: passed (Vite 7.3.8; small generated bundle).
-- `npm run build`: passed.
-- `npm audit`: 0 vulnerabilities after updating Vitest and removing unused vulnerable static plugin.
-- No end-to-end GUI, Zalo integration, deployment or performance tests have run.
+## Latest actual verification (local Windows)
+- Baseline after `npm ci`: typecheck, 14 tests, dashboard/backend builds passed; audit 0.
+- Final clean `npm ci`: passed. `npm run build:all` passed; `npm run typecheck` passed; `npm test` passed: 9 test files, 24 tests; `npm audit --audit-level=high` passed with 0 vulnerabilities.
+- Test run ~1.4s; build under one second per command. Not a production resource or stability measurement.
+- No browser E2E, iPhone Safari, Windows batch execution, Linux service lifecycle, backup/restore, live SDK/provider, or deployment test.
 
-## Pending / known limitations
-- No real ZCA-JS adapter, QR flow, session persistence integration, group sync, recovery, or capability trial.
-- Dashboard is plain JS/CSS rather than React; current visual/app/API tests are local, not browser E2E or real iPhone Safari tests. SSE, migration runner, approval inbox, AI provider, context/memory, schedules, full rate limits, owner takeover UI, deployment/backup/rollback scripts are absent.
-- API currently uses a static bearer password and does not yet implement browser-safe login/CSRF/session lifecycle. Do not expose publicly.
-- Core per-group pending work now cancels an older decision when newer context arrives; tests verify the older response cannot send. This is cancellation-based serialization, not a durable ordered queue.
-- No full model-output validation, response policy/risk classifier, or measured quality/latency/resource data.
+## Known limitations
+- ZCA QR callback and all remote behavior compile but are not verified against a live account. Group names are display only; IDs are authorization boundary. Quote reply requires original fields in bounded in-memory cache and fails closed if absent.
+- Sessions expire in memory on app restart. SDK logout is best-effort; account-wide device revocation not claimed.
+- SQLite DDL is idempotent baseline, not a complete forward-migration framework. Backup/restore scripts are not executed on a disposable Linux host yet.
+- Approval is consumed before send; unknown outcome stays consumed to avoid duplicate. No follow-up retry.
+- Dashboard is plain JS/CSS; current tests are API/fixture checks, not browser E2E. Current OS CPU figure is aggregate busy-since-boot, not Aeris process CPU.
+- AI usage/cost beyond returned Groq token usage is limited; no exact Gemini pricing or provider quota headers are enforced. GUI settings for credentials/model/budgets are not complete.
+- Windows scripts are written but not executed in a dedicated environment; stop script may force terminate after process identity checks.
 
 ## Next steps
-1. Add real versioned migration runner and durable audit/processed-message repositories.
-2. Add approval workflow and owner takeover controls; test persistence/API against live Fastify instance.
-3. Finish hashed asset/PWA routing review and test mobile browser behavior.
-4. Re-verify Gemini/Groq model and data handling before provider module.
-5. Only then implement real ZCA adapter behind isolated interface, without live authentication until an approved test-account pilot.
+1. Run Playwright desktop/mobile flows including login, CSRF, groups, approvals, assets.
+2. Test batch files on Windows and systemd/backup/restore in disposable Linux VM; fix paths/permissions.
+3. Verify Gemini model, pricing, retention and account quotas before enabling a configured model.
+4. Run authorized isolated test-account QR monitor-only pilot, then approval-mode validation. Do not use primary account or send live messages before explicit approval.

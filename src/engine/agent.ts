@@ -13,6 +13,13 @@ export type RuleEngine = (message: IncomingMessage, group: GroupConfig) => Decis
 
 export interface AgentOptions {
   decide: DecisionEngine;
+  onMessage?: (message: IncomingMessage, group: GroupConfig) => void;
+  approvals?: { create(input: { id: string; groupId: string; sourceMessageId: string; draftText: string; context: string[]; expiresAt: number }): void };
+  context?: { recentContext(groupId: string, limit?: number): Array<{ senderId: string; content: string }>; addContext(groupId: string, messageId: string, senderId: string, content: string): void };
+  processed?: { claimMessage(id: string, groupId: string): boolean };
+  outbound?: { create(input: { key: string; groupId: string; sourceMessageId: string }): boolean; setOutboundStatus(key: string, status: "SENT" | "UNKNOWN" | "FAILED"): void };
+  takeover?: { isActive(groupId: string): boolean; take(groupId: string, untilAt: number, reason: string): void; resume(groupId: string): void };
+  audit?: { record(event: { kind: string; groupId?: string; messageId?: string }): void };
   rule?: RuleEngine;
   maxSeenIds?: number;
   maxPending?: number;
@@ -24,6 +31,9 @@ export class AgentEngine {
   private readonly groups = new Map<string, GroupConfig>();
   private readonly seen = new Map<string, number>();
   private readonly pending = new Map<string, AbortController>();
+  private readonly lastReplyAt = new Map<string, number>();
+  private readonly groupReplyTimes = new Map<string, number[]>();
+  private readonly globalReplyTimes: number[] = [];
   private readonly maxSeenIds: number;
   private readonly maxPending: number;
   private unsubscribe: (() => void) | undefined;
@@ -62,10 +72,25 @@ export class AgentEngine {
     this.cancelPending(group.id);
   }
 
+  takeover(groupId: string, durationMs: number | null, reason = "owner_takeover"): void {
+    this.cancelPending(groupId);
+    if (durationMs === null) this.options.takeover?.take(groupId, Number.MAX_SAFE_INTEGER, reason);
+    else if (durationMs <= 0) this.options.takeover?.resume(groupId);
+    else this.options.takeover?.take(groupId, Date.now() + Math.min(durationMs, 24 * 60 * 60_000), reason);
+    this.options.onEvent?.({ kind: durationMs === null ? "takeover.manual" : durationMs <= 0 ? "takeover.resumed" : "takeover.paused", groupId });
+  }
+
   async start(): Promise<void> {
-    await this.gateway.start();
-    this.unsubscribe = this.gateway.onMessage((message) => { void this.handle(message); });
-    this.state = { ...this.state, connected: true };
+    if (this.unsubscribe) return;
+    if (!this.unsubscribe) this.unsubscribe = this.gateway.onMessage((message) => { void this.handle(message); });
+    try {
+      await this.gateway.start();
+      const verified = this.gateway.getConnectionState?.();
+      this.state = { ...this.state, connected: verified ? verified === "CONNECTED" : true };
+    } catch (error) {
+      this.state = { ...this.state, connected: false };
+      throw error;
+    }
   }
 
   async stop(): Promise<void> {
@@ -83,11 +108,13 @@ export class AgentEngine {
     if (!group || !group.enabled || group.mode === "OFF") return this.log("event.blocked.group", message);
     if (!message.isGroup || message.senderIsSelf) return this.log("event.ignored", message);
     if (this.seen.has(message.id)) return this.log("event.duplicate", message);
+    if (this.options.processed && !this.options.processed.claimMessage(message.id, message.groupId)) return this.log("event.duplicate", message);
     this.remember(message.id);
 
     if (group.mode === "MONITOR") return this.log("event.monitored", message);
-    if (group.mode === "MENTION" && !message.mentionOwner && !message.replyToId) return this.log("event.ignored", message);
+    if ((group.mode === "MENTION" || group.mode === "SMART") && !message.mentionOwner && !message.ownerReply && !message.replyToId) return this.log("event.ignored", message);
     if (this.pending.size >= this.maxPending && !this.pending.has(message.groupId)) return this.log("event.queue.full", message);
+    this.options.onMessage?.(structuredClone(message), { ...group });
     const existing = this.pending.get(message.groupId);
     existing?.abort();
 
@@ -104,18 +131,34 @@ export class AgentEngine {
       }
       if (decision.action === "IGNORE" || decision.action === "WAIT") return this.log(`decision.${decision.action.toLowerCase()}`, message);
       if (decision.action === "ESCALATE") return this.log("decision.escalate", message);
-      if (decision.action === "APPROVAL_REQUIRED" || group.mode === "APPROVAL") return this.log("approval.required", message);
+      if (decision.action === "APPROVAL_REQUIRED" || group.mode === "APPROVAL") {
+        if ("text" in decision) this.options.approvals?.create({ id: `approval:${message.groupId}:${message.id}`, groupId: message.groupId, sourceMessageId: message.id, draftText: decision.text, context: this.options.context?.recentContext(message.groupId, 8).map((item) => `${item.senderId}: ${item.content}`) ?? [], expiresAt: Date.now() + 15 * 60_000 });
+        return this.log("approval.required", message);
+      }
       if (group.mode !== "SMART" && group.mode !== "RULE" && group.mode !== "MENTION") return this.log("dispatch.blocked.mode", message);
       if (!decision.text.trim() || decision.text.length > 1_000) return this.log("dispatch.invalid_text", message);
 
       // Revalidate immediately before handing to gateway. No retry on ambiguous outcome.
       if (!this.authorizedNow(message.groupId, revision, groupRevision)) return this.log("dispatch.cancelled", message);
+      const now = Date.now();
+      const groupTimes = (this.groupReplyTimes.get(message.groupId) ?? []).filter((time) => now - time < 60 * 60_000);
+      const globalTimes = this.globalReplyTimes.filter((time) => now - time < 60 * 60_000);
+      if (now - (this.lastReplyAt.get(message.groupId) ?? 0) < 30_000 || groupTimes.length >= 10 || globalTimes.length >= 40) return this.log("dispatch.rate_limited", message);
+      const outboundKey = `aeris:${message.groupId}:${message.id}`;
+      if (this.options.outbound && !this.options.outbound.create({ key: outboundKey, groupId: message.groupId, sourceMessageId: message.id })) return this.log("dispatch.duplicate", message);
       const result = await this.gateway.send({
         groupId: message.groupId,
         text: `${decision.text.trim()}\n\n— Aeris (automated)`,
         ...(message.id ? { replyToId: message.id } : {}),
-        idempotencyKey: `aeris:${message.groupId}:${message.id}`,
+        idempotencyKey: outboundKey,
       });
+      this.options.outbound?.setOutboundStatus(outboundKey, result === "sent" ? "SENT" : "UNKNOWN");
+      if (result === "sent") {
+        this.lastReplyAt.set(message.groupId, now);
+        groupTimes.push(now); this.groupReplyTimes.set(message.groupId, groupTimes);
+        this.globalReplyTimes.push(now);
+      }
+      this.options.context?.addContext(message.groupId, message.id, message.senderId, message.text);
       this.log(result === "sent" ? "dispatch.sent" : "dispatch.unknown_no_retry", message);
     } catch {
       this.log("decision.failed_closed", message);
@@ -127,7 +170,8 @@ export class AgentEngine {
   private authorizedNow(groupId: string, revision: number, groupRevision: number): boolean {
     const group = this.groups.get(groupId);
     return this.state.enabled && !this.state.killed && this.state.connected && this.state.revision === revision
-      && Boolean(group?.enabled && group.mode !== "OFF" && group.revision === groupRevision);
+      && Boolean(group?.enabled && group.mode !== "OFF" && group.revision === groupRevision)
+      && !(this.options.takeover?.isActive(groupId) ?? false);
   }
 
   private isValidMessage(message: IncomingMessage): boolean {
@@ -158,6 +202,8 @@ export class AgentEngine {
   }
 
   private log(kind: string, message?: IncomingMessage): void {
-    this.options.onEvent?.({ kind, ...(message ? { groupId: message.groupId, messageId: message.id } : {}) });
+    const event = { kind, ...(message ? { groupId: message.groupId, messageId: message.id } : {}) };
+    try { this.options.onEvent?.(event); } catch { /* observability must not change send safety */ }
+    try { this.options.audit?.record(event); } catch { /* fail-safe event processing is independent of audit I/O */ }
   }
 }

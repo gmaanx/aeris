@@ -14,6 +14,6 @@ describe("security primitives", () => {
 
   it("requires strong production secrets and refuses public bind", () => {
     expect(() => loadConfig({ NODE_ENV: "production", AERIS_ADMIN_PASSWORD: "short", AERIS_SESSION_KEY: "secret" })).toThrow();
-    expect(() => loadConfig({ NODE_ENV: "production", HOST: "0.0.0.0", AERIS_ADMIN_PASSWORD: "a-strong-password-value", AERIS_SESSION_KEY: "a-strong-session-key" })).toThrow(/Public bind/);
+    expect(() => loadConfig({ NODE_ENV: "production", HOST: "0.0.0.0", AERIS_ADMIN_PASSWORD: "a-strong-password-value", AERIS_SESSION_KEY: "a-strong-session-key" })).toThrow(/loopback-only/);
   });
 });

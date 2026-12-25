@@ -1,6 +1,6 @@
 {
   "name": "aeris",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Safety-first personal messaging agent",
@@ -8,20 +8,29 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "dev": "tsx watch src/index.ts",
+    "dev": "tsx src/index.ts",
+    "dev:watch": "tsx watch src/index.ts",
     "dev:web": "vite --host 127.0.0.1",
     "build": "tsc -p tsconfig.json",
     "build:dashboard": "vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "start": "node dist/src/index.js",
+    "start:prod": "node dist/src/index.js",
+    "prestart:prod": "npm run build:all",
+    "build:all": "npm run build:dashboard && npm run build",
+    "start:local": "tsx src/index.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",
     "@fastify/helmet": "^13.0.2",
     "@fastify/rate-limit": "^10.3.0",
+    "@google/genai": "3.12.0",
     "better-sqlite3": "^12.4.1",
     "fastify": "^5.12.10",
+    "groq-sdk": "1.6.0",
+    "zca-js": "2.4.0",
     "zod": "^4.1.12"
   },
   "devDependencies": {

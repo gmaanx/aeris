@@ -1,19 +1,25 @@
 # Aeris
 
-Aeris is a safety-first personal messaging agent in development. Its default state is silent, disabled, and unable to send. Zalo connectivity uses an unofficial integration and can put an account at risk; no real login or live message has been performed.
+Aeris is a safety-first personal messaging agent in development. It defaults to silence, global pause, all groups disabled, and no paid or external AI use. Zalo integration uses unofficial ZCA-JS and may put an account at risk. No real account has been authenticated and no live messages have been sent.
 
-## Status
+## Requirements and local use
 
-See [PROJECT_STATE.md](PROJECT_STATE.md) for verified research, current phase, test results, and next steps. Phase 0 identified unresolved session recovery and same-account concurrency behavior plus open upstream compatibility reports. Production/live use is not ready.
+- Node.js 22.12+
+- Windows: run `setup.bat`, then `start.bat`. `stop.bat` stops only a process identified on the configured port; `update.bat` fast-forward-updates a clean Git checkout and runs checks.
+- Manual: `npm ci`, configure `.env`, then `npm run build:all` and `npm run start:prod`.
+- `npm run typecheck`, `npm test`, `npm run build:all`, `npm audit`.
+- `PROJECT_STATE.md` records actual implementation and verification; `docs/PREFLIGHT.md` records external research and pilot conditions.
 
-## Development
+## Configuration
 
-Prerequisites: Node.js 22 LTS-compatible toolchain (preflight observed Node 22.14.0; package versions remain to be pinned).
+Copy `.env.example` to `.env`. Keep `AERIS_GATEWAY=mock` unless an isolated test-account pilot has been explicitly approved. For production, use a unique admin password and session-encryption key; leave bind at `127.0.0.1` and access remotely only through private authenticated HTTPS, for example Tailscale Serve.
 
-Install dependencies with `npm ci`, create `.env` from `.env.example`, and set a unique `AERIS_ADMIN_PASSWORD` before non-test use. Start locally with `npm run dev`; production artifacts are built with `npm run build:dashboard` then `npm run build`. Run `npm test` and `npm run typecheck`.
+External AI requires both `AERIS_AI_ENABLED=true` and `AERIS_AI_ALLOW_EXTERNAL=true`, provider key, verified model ID, positive budget configuration in source, and per-group `externalAiAllowed=true`. Defaults disable all external AI and zero paid usage. Current Gemini pricing/model/privacy details remain unverified; do not enable Gemini until the owner verifies them. Groq can temporarily retain inference content for reliability/abuse unless ZDR is enabled.
 
-Current build is deliberately mock-backed. Dashboard controls affect local agent state and disabled-by-default SQLite group rows; there is no Zalo connection or autonomous response integration yet. `AERIS_AI_ENABLED` is not wired to a provider and should remain false.
+## Current functionality and boundaries
 
-## Safety boundary
+The mock gateway supports local safety tests and dashboard controls. The real adapter is implemented against the verified zca-js 2.4.0 API but not live-tested. Session restore, listener retry, QR expiry, same-account mobile use, quote behavior, and account restrictions require isolated testing. Never bypass authentication or platform controls.
 
-Do not authenticate a primary Zalo account, send live messages, enable paid AI, or create cloud resources as part of automated development. Autonomous messaging requires an isolated test-account trial, deliberate authorization, and successful safety verification. All groups must remain disabled by default. AI provider usage must remain off unless explicitly configured by the owner.
+Production deployment scripts are under `deploy/`; they have not been exercised on a real Ubuntu host. `deploy/install.sh` creates a loopback-only systemd service and credentials; secure remote HTTPS/Tailscale still requires owner setup. No cloud account or paid resource has been created.
+
+Do not expose the dashboard publicly or process a group through an external AI provider without appropriate consent. Controlled live pilot and primary-account use require explicit owner approval.

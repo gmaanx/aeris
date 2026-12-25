@@ -20,6 +20,17 @@ export interface IncomingMessage {
   timestamp: number;
   replyToId?: string;
   mentionOwner: boolean;
+  ownerReply?: boolean;
+  quote?: {
+    content: string | Record<string, unknown>;
+    msgType: string;
+    propertyExt: { color: number; size: number; type: number; subType: number; ext: string } | undefined;
+    uidFrom: string;
+    msgId: string;
+    cliMsgId: string;
+    ts: string;
+    ttl: number;
+  };
 }
 
 export interface GroupConfig {
@@ -42,5 +53,15 @@ export interface OutboundMessage {
   groupId: string;
   text: string;
   replyToId?: string;
+  quote?: {
+    content: string | Record<string, unknown>;
+    msgType: string;
+    propertyExt: { color: number; size: number; type: number; subType: number; ext: string } | undefined;
+    uidFrom: string;
+    msgId: string;
+    cliMsgId: string;
+    ts: string;
+    ttl: number;
+  };
   idempotencyKey: string;
 }

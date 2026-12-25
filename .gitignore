@@ -5,8 +5,13 @@ coverage/
 .env.*
 !.env.example
 data/
+*.session*
+*.backup
+*.bak
+backups/
+logs/
+*.key
 *.sqlite*
 *.db
 *.log
 qr.png
-

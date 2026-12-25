@@ -24,9 +24,11 @@ describe("admin API session auth", () => {
     const rawCookie = Array.isArray(cookieHeader) ? cookieHeader[0] : cookieHeader;
     expect(rawCookie).toContain("HttpOnly");
     const cookie = rawCookie?.split(";")[0];
+    const session = await app.inject({ method: "GET", url: "/api/auth/session", headers: { cookie } });
+    const csrf = session.json().csrfToken as string;
     const denied = await app.inject({ method: "POST", url: "/api/agent/start", headers: { cookie, origin: "https://attacker.invalid" } });
     expect(denied.statusCode).toBe(403);
-    const killed = await app.inject({ method: "POST", url: "/api/agent/kill", headers: { cookie, origin: "http://127.0.0.1:0" } });
+    const killed = await app.inject({ method: "POST", url: "/api/agent/kill", headers: { cookie, origin: "http://localhost:80", "x-aeris-csrf": csrf, host: "localhost:80" } });
     expect(killed.statusCode).toBe(200);
     expect(agent.getStatus().killed).toBe(true);
     const html = await app.inject({ method: "GET", url: "/" });
@@ -36,7 +38,7 @@ describe("admin API session auth", () => {
     expect(serviceWorker.statusCode).toBe(200);
     const manifest = await app.inject({ method: "GET", url: "/manifest.webmanifest" });
     expect(manifest.statusCode).toBe(200);
-    const script = await app.inject({ method: "GET", url: "/assets/index-CMjRVsXk.js" });
+    const script = await app.inject({ method: "GET", url: "/assets/index-Bq9Dsmt1.js" });
     expect(script.statusCode).toBe(200);
   });
 });

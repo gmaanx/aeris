@@ -48,10 +48,14 @@ export class AdminAuth {
   }
 
   async login(ip: string, body: unknown): Promise<{ token: string; expiresAt: number } | undefined> {
-    const key = ip.slice(0, 128);
+    const key = createHash("sha256").update(ip).digest("hex").slice(0, 32);
     const state = attempts.get(key);
     if (state && state.until > this.now() && state.count >= 8) return undefined;
     if (state && state.until <= this.now()) attempts.delete(key);
+    if (attempts.size > 10_000) {
+      for (const [entry, attempt] of attempts) if (attempt.until <= this.now()) attempts.delete(entry);
+      while (attempts.size > 10_000) attempts.delete(attempts.keys().next().value!);
+    }
     const parsed = loginSchema.safeParse(body);
     const valid = parsed.success && await verifyPassword(parsed.data.password, this.options.passwordHash);
     if (!valid) {
@@ -62,6 +66,10 @@ export class AdminAuth {
     attempts.delete(key);
     const token = randomBytes(32).toString("base64url");
     const expiresAt = this.now() + this.ttl;
+    if (this.sessions.size > 100) {
+      for (const [key, expiry] of this.sessions) if (expiry <= this.now()) this.sessions.delete(key);
+      while (this.sessions.size > 100) this.sessions.delete(this.sessions.keys().next().value!);
+    }
     this.sessions.set(tokenDigest(token), expiresAt);
     return { token, expiresAt };
   }
@@ -75,6 +83,17 @@ export class AdminAuth {
     return true;
   }
 
+  csrfToken(sessionToken: string): string {
+    return createHash("sha256").update(`aeris-csrf:${sessionToken}`).digest("base64url");
+  }
+
+  verifyCsrf(sessionToken: string, provided: string | undefined): boolean {
+    if (!provided) return false;
+    const expected = Buffer.from(this.csrfToken(sessionToken));
+    const actual = Buffer.from(provided);
+    return expected.length === actual.length && timingSafeEqual(expected, actual);
+  }
+
   logout(token: string | undefined): void {
     if (token) this.sessions.delete(tokenDigest(token));
   }
@@ -83,4 +102,3 @@ export class AdminAuth {
     return { httpOnly: true, sameSite: "strict" as const, secure: this.options.secureCookie, path: "/", maxAge: Math.floor(this.ttl / 1000) };
   }
 }
-

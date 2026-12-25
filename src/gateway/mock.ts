@@ -6,9 +6,12 @@ export class MockGateway implements ZaloGateway {
   readonly sent: OutboundMessage[] = [];
   private readonly handlers = new Set<(message: IncomingMessage) => void>();
   private running = false;
+  private readonly stateHandlers = new Set<(state: string, error?: string) => void>();
 
-  async start(): Promise<void> { this.running = true; }
-  async stop(): Promise<void> { this.running = false; }
+  async start(): Promise<void> { this.running = true; for (const handler of this.stateHandlers) handler("CONNECTED"); }
+  async stop(): Promise<void> { this.running = false; for (const handler of this.stateHandlers) handler("PAUSED"); }
+  onConnectionState(handler: (state: string, error?: string) => void): () => void { this.stateHandlers.add(handler); return () => this.stateHandlers.delete(handler); }
+  getConnectionState(): string { return this.running ? "CONNECTED" : "PAUSED"; }
 
   async getGroups(): Promise<Array<{ id: string; name: string }>> {
     return [];
@@ -29,4 +32,3 @@ export class MockGateway implements ZaloGateway {
     for (const handler of this.handlers) handler(structuredClone(message));
   }
 }
-
