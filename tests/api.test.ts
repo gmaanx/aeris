@@ -4,6 +4,7 @@ import { createServer } from "../src/api/server.js";
 import { AgentEngine } from "../src/engine/agent.js";
 import { MockGateway } from "../src/gateway/mock.js";
 import { resolve } from "node:path";
+import { existsSync } from "node:fs";
 
 describe("admin API session auth", () => {
   let close: (() => Promise<void>) | undefined;
@@ -38,7 +39,11 @@ describe("admin API session auth", () => {
     expect(serviceWorker.statusCode).toBe(200);
     const manifest = await app.inject({ method: "GET", url: "/manifest.webmanifest" });
     expect(manifest.statusCode).toBe(200);
-    const script = await app.inject({ method: "GET", url: "/assets/index-Bq9Dsmt1.js" });
+    const { readdir } = await import("node:fs/promises");
+    const assets = await readdir(resolve("dist/dashboard/assets"));
+    const bundle = assets.find((name) => name.endsWith(".js"));
+    expect(bundle && existsSync(resolve("dist/dashboard/assets", bundle))).toBe(true);
+    const script = await app.inject({ method: "GET", url: `/assets/${bundle}` });
     expect(script.statusCode).toBe(200);
   });
 });
