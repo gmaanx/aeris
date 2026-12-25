@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#101719" />
+    <meta name="description" content="Private controls for your Aeris messaging agent." />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <title>Aeris — quiet by design</title>
+  </head>
+  <body>
+    <main id="app" class="shell">
+      <header class="topbar"><a class="brand" href="#overview" aria-label="Aeris overview"><span class="brand-mark">a</span><span>Aeris</span></a><span class="private-badge"><i></i> Private control</span></header>
+      <section id="login" class="login-panel" hidden>
+        <p class="eyebrow">Owner access</p><h1>Keep the conversation yours.</h1>
+        <p class="muted">Sign in to manage Aeris on this server.</p>
+        <form id="login-form"><label for="password">Admin password</label><input id="password" name="password" type="password" autocomplete="current-password" required minlength="1" /><button class="primary" type="submit">Unlock dashboard</button><p id="login-error" class="error" role="alert"></p></form>
+      </section>
+      <section id="dashboard" hidden>
+        <nav class="nav" aria-label="Main navigation"><a class="active" href="#overview">Overview</a><a href="#groups">Groups</a><button id="logout" class="quiet-button">Sign out</button></nav>
+        <div class="page-head"><div><p class="eyebrow">Personal message agent</p><h1>Good to see you.</h1><p class="muted">Aeris is quiet unless you choose otherwise.</p></div><span id="connection-pill" class="state-pill">Checking status</span></div>
+        <section class="control-strip" aria-label="Agent controls"><div><span class="control-label">Global agent</span><strong id="agent-state">Paused</strong></div><div class="button-row"><button id="pause-button" class="secondary">Pause</button><button id="start-button" class="primary">Start</button><button id="kill-button" class="danger">Kill switch</button></div></section>
+        <div class="section-title"><h2>At a glance</h2><span id="updated-at" class="muted">—</span></div>
+        <section class="stat-grid"><article class="stat"><span>Enabled groups</span><strong id="enabled-count">0</strong><small>Explicitly allowed only</small></article><article class="stat"><span>Connection</span><strong id="connection-state">Disconnected</strong><small>Gateway health</small></article><article class="stat"><span>AI provider</span><strong>Off</strong><small>No external processing</small></article></section>
+        <section class="notice"><span class="notice-icon">i</span><div><strong>Safe mode is active</strong><p>AI requests and Zalo message sending are not configured in this build. No message content leaves this server.</p></div></section>
+        <div class="section-title"><h2>Groups</h2><button id="refresh" class="quiet-button">Refresh state</button></div>
+        <section id="groups-list" class="groups-list"><div class="empty"><strong>No groups configured</strong><span>Group synchronization is unavailable until a verified Zalo connection is added.</span></div></section>
+        <footer><span>Aeris · Owner controls</span><span>Messages are never shown here</span></footer>
+      </section>
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    </main>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

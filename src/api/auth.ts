@@ -1,0 +1,86 @@
+import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
+import { promisify } from "node:util";
+import { z } from "zod";
+
+const scrypt = promisify(scryptCallback);
+const attempts = new Map<string, { count: number; until: number }>();
+const loginSchema = z.object({ password: z.string().min(1).max(256) }).strict();
+
+async function passwordDigest(password: string, salt: Buffer): Promise<Buffer> {
+  return await scrypt(password, salt, 32) as Buffer;
+}
+
+export async function hashPassword(password: string): Promise<string> {
+  if (password.length < 16) throw new Error("Password must be at least 16 characters");
+  const salt = randomBytes(16);
+  const digest = await passwordDigest(password, salt);
+  return `scrypt$${salt.toString("base64url")}$${digest.toString("base64url")}`;
+}
+
+async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  const [scheme, saltText, digestText, extra] = stored.split("$");
+  if (scheme !== "scrypt" || !saltText || !digestText || extra !== undefined) return false;
+  const expected = Buffer.from(digestText, "base64url");
+  const actual = await passwordDigest(password, Buffer.from(saltText, "base64url"));
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+
+function tokenDigest(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+export interface AdminAuthOptions {
+  passwordHash: string;
+  secureCookie: boolean;
+  sessionTtlMs?: number;
+  now?: () => number;
+}
+
+/** Minimal in-memory admin session manager. Sessions are intentionally invalidated on restart. */
+export class AdminAuth {
+  private readonly sessions = new Map<string, number>();
+  private readonly now: () => number;
+  private readonly ttl: number;
+
+  constructor(private readonly options: AdminAuthOptions) {
+    this.now = options.now ?? Date.now;
+    this.ttl = options.sessionTtlMs ?? 8 * 60 * 60 * 1000;
+  }
+
+  async login(ip: string, body: unknown): Promise<{ token: string; expiresAt: number } | undefined> {
+    const key = ip.slice(0, 128);
+    const state = attempts.get(key);
+    if (state && state.until > this.now() && state.count >= 8) return undefined;
+    if (state && state.until <= this.now()) attempts.delete(key);
+    const parsed = loginSchema.safeParse(body);
+    const valid = parsed.success && await verifyPassword(parsed.data.password, this.options.passwordHash);
+    if (!valid) {
+      const previous = attempts.get(key);
+      attempts.set(key, { count: previous?.until && previous.until > this.now() ? previous.count + 1 : 1, until: this.now() + 15 * 60 * 1000 });
+      return undefined;
+    }
+    attempts.delete(key);
+    const token = randomBytes(32).toString("base64url");
+    const expiresAt = this.now() + this.ttl;
+    this.sessions.set(tokenDigest(token), expiresAt);
+    return { token, expiresAt };
+  }
+
+  isValid(token: string | undefined): boolean {
+    if (!token) return false;
+    const digest = tokenDigest(token);
+    const expiresAt = this.sessions.get(digest);
+    if (expiresAt === undefined) return false;
+    if (expiresAt <= this.now()) { this.sessions.delete(digest); return false; }
+    return true;
+  }
+
+  logout(token: string | undefined): void {
+    if (token) this.sessions.delete(tokenDigest(token));
+  }
+
+  cookieOptions() {
+    return { httpOnly: true, sameSite: "strict" as const, secure: this.options.secureCookie, path: "/", maxAge: Math.floor(this.ttl / 1000) };
+  }
+}
+
