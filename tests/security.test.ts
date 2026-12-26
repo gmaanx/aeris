@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { decryptSession, encryptSession } from "../src/security/session-crypto.js";
 import { loadConfig } from "../src/config/env.js";
-import { AdminAuth, hashPassword } from "../src/api/auth.js";
+import { AdminAuth, hashPassword, passwordWarning } from "../src/api/auth.js";
 import { ZaloJsGateway } from "../src/gateway/zalo.js";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,17 +22,17 @@ describe("security primitives", () => {
   it("expires admin sessions and invalidates them on logout", async () => {
     let now = 10_000;
     const auth = new AdminAuth({
-      passwordHash: await hashPassword("a-test-password-with-good-length"),
+       passwordHash: await hashPassword("p@ss!"),
       secureCookie: false,
       sessionTtlMs: 100,
       now: () => now,
     });
-    const session = await auth.login("127.0.0.1", { password: "a-test-password-with-good-length" });
+    const session = await auth.login("127.0.0.1", { password: "p@ss!" });
     expect(session && auth.isValid(session.token)).toBe(true);
     expect(auth.cookieOptions().maxAge).toBe(0);
     now = 10_101;
     expect(auth.isValid(session?.token)).toBe(false);
-    const second = await auth.login("127.0.0.1", { password: "a-test-password-with-good-length" });
+    const second = await auth.login("127.0.0.1", { password: "p@ss!" });
     expect(second).toBeDefined();
     auth.logout(second?.token);
     expect(auth.isValid(second?.token)).toBe(false);
@@ -52,8 +52,16 @@ describe("security primitives", () => {
     }
   });
 
-  it("requires strong production secrets and refuses public bind", () => {
-    expect(() => loadConfig({ NODE_ENV: "production", AERIS_ADMIN_PASSWORD: "short", AERIS_SESSION_KEY: "secret" })).toThrow();
-    expect(() => loadConfig({ NODE_ENV: "production", HOST: "0.0.0.0", AERIS_ADMIN_PASSWORD: "a-strong-password-value", AERIS_SESSION_KEY: "a-strong-session-key" })).toThrow(/loopback-only/);
+  it("accepts short and special-character passwords but rejects empty passwords", async () => {
+    const hash = await hashPassword("!a=#$");
+    const auth = new AdminAuth({ passwordHash: hash, secureCookie: false });
+    expect(await auth.login("127.0.0.1", { password: "!a=#$" })).toBeDefined();
+    await expect(hashPassword("")).rejects.toThrow(/not be empty/);
+    expect(passwordWarning("x")).toMatch(/weak/i);
+  });
+
+  it("requires a non-empty production password and refuses public bind", () => {
+    expect(() => loadConfig({ NODE_ENV: "production", AERIS_ADMIN_PASSWORD: "", AERIS_SESSION_KEY: "secret" })).toThrow(/not be empty/);
+    expect(() => loadConfig({ NODE_ENV: "production", HOST: "0.0.0.0", AERIS_ADMIN_PASSWORD: "short", AERIS_SESSION_KEY: "a-strong-session-key" })).toThrow(/loopback-only/);
   });
 });

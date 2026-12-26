@@ -4,17 +4,24 @@ import { z } from "zod";
 
 const scrypt = promisify(scryptCallback);
 const attempts = new Map<string, { count: number; until: number }>();
-const loginSchema = z.object({ password: z.string().min(1).max(256) }).strict();
+const loginSchema = z.object({ password: z.string().min(1) }).strict();
 
 async function passwordDigest(password: string, salt: Buffer): Promise<Buffer> {
   return await scrypt(password, salt, 32) as Buffer;
 }
 
 export async function hashPassword(password: string): Promise<string> {
-  if (password.length < 16) throw new Error("Password must be at least 16 characters");
+  if (!password) throw new Error("Password must not be empty");
   const salt = randomBytes(16);
   const digest = await passwordDigest(password, salt);
   return `scrypt$${salt.toString("base64url")}$${digest.toString("base64url")}`;
+}
+
+export function passwordWarning(password: string): string | undefined {
+  if (!password) return undefined;
+  if (password.length < 8) return "The admin password is weak; use a longer unique password when possible.";
+  if (/^(password|admin|aeris|123456|qwerty)$/i.test(password)) return "The admin password is a commonly guessed value; use a unique password when possible.";
+  return undefined;
 }
 
 async function verifyPassword(password: string, stored: string): Promise<boolean> {

@@ -9,11 +9,11 @@ Aeris v0.3 pilot-readiness implementation is complete for offline/local verifica
 - Workspace: `D:\gmpty\aeris`; Node.js v22.14.0, npm 10.9.2.
 - Version remains 0.2.0 (release tagging/version bump intentionally not done).
 - TypeScript uses ESNext/bundler resolution because zca-js 2.4.0 root declaration shim fails under NodeNext.
-- `.env` loads at startup; process environment overrides file. Production requires strong admin password and session key, and binds loopback unless an explicit trusted public origin is configured.
+- `.env` loads at startup; process environment overrides file. Production requires a non-empty admin password and session key, and binds loopback unless an explicit trusted public origin is configured.
 - SQLite uses one connection, WAL, versioned `schema_migrations`, and closes on graceful shutdown.
 
 ## Implemented in this pass
-- Interactive `setup.bat`/PowerShell first-run configuration: secure password prompt, minimum length validation, cryptographically random 32-byte session key, visible failures.
+- Interactive `setup.bat`/PowerShell first-run configuration: secure non-empty password prompt, weak-password warning, cryptographically random 32-byte session key, visible failures.
 - Windows process manager with PID file, exact Aeris command-line identity, port collision refusal, health polling, visible logs, graceful stop with bounded force fallback, and update-time build avoidance when artifacts/source are unchanged.
 - Owner-authenticated configuration API and dashboard panel for provider/model, budgets, instructions, context, safe mode and credential-presence indicators. Secrets are never returned to the browser; config writes are atomic mode 0600.
 - Vietnamese deterministic intelligence improvements: accent-insensitive mention/safety matching, injection normalization, same-sender short-fragment coalescing, bounded recent buffers, relevance/context selection, already-answered detection restricted to assistant-labelled lines, complexity routing and low-confidence escalation.

@@ -5,7 +5,7 @@ import { AgentEngine } from "./engine/agent.js";
 import { MockGateway } from "./gateway/mock.js";
 import { ZaloJsGateway } from "./gateway/zalo.js";
 import { createServer } from "./api/server.js";
-import { AdminAuth, hashPassword } from "./api/auth.js";
+import { AdminAuth, hashPassword, passwordWarning } from "./api/auth.js";
 import { ConversationIntelligence } from "./ai/decision.js";
 import { GeminiProvider, GroqProvider } from "./ai/providers.js";
 import { defaultOwnerConfig, OwnerConfigManager } from "./config/owner.js";
@@ -49,6 +49,8 @@ cleanupTimer.unref();
 if (config.NODE_ENV !== "test") {
   if (!config.AERIS_ADMIN_PASSWORD) throw new Error("Set AERIS_ADMIN_PASSWORD in .env before starting Aeris");
   const password = config.AERIS_ADMIN_PASSWORD;
+  const warning = passwordWarning(password);
+  if (warning) console.warn(`Warning: ${warning}`);
   const auth = new AdminAuth({ passwordHash: await hashPassword(password), secureCookie: config.NODE_ENV === "production" });
   const server = await createServer(agent, { auth, host: config.HOST, port: config.PORT, groups, dashboardDir: resolve("dist/dashboard"), gateway, durable, ...(gatewayStartError ? { startupError: gatewayStartError } : {}), allowExternalAi: config.AERIS_AI_ALLOW_EXTERNAL === "true", ownerConfig, ...(config.AERIS_PUBLIC_ORIGIN ? { trustedOrigin: config.AERIS_PUBLIC_ORIGIN } : {}) });
   const shutdown = async () => {
