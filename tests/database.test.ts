@@ -38,4 +38,26 @@ describe("group persistence", () => {
       expect(repo.resolveApproval("a1", true, 22)).toBe(false);
     } finally { db.close(); rmSync(dir, { recursive: true, force: true }); }
   });
+
+  it("reopens the same schema without losing durable state or migrations", () => {
+    const dir = mkdtempSync(join(tmpdir(), "aeris-migration-"));
+    const file = join(dir, "state.sqlite");
+    try {
+      const first = openDatabase(file);
+      const repo = new DurableMessageRepository(first);
+      repo.record({ kind: "provider.outage", groupId: "g1" }, 100);
+      repo.claimMessage("m1", "g1", 101);
+      expect((first.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as Array<{ version: number }>).map((row) => row.version)).toEqual([1]);
+      first.close();
+
+      const second = openDatabase(file);
+      expect(new DurableMessageRepository(second).logs()).toEqual([
+        { kind: "provider.outage", groupId: "g1", messageId: null, createdAt: 100 },
+      ]);
+      expect((second.prepare("SELECT COUNT(*) AS count FROM processed_messages").get() as { count: number }).count).toBe(1);
+      second.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

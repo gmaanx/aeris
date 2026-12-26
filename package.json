@@ -16,9 +16,10 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
+    "eval:vn": "tsx src/evaluation/cli.ts",
+    "generate:eval:vn": "node scripts/generate-vn-eval.mjs",
     "start": "node dist/src/index.js",
     "start:prod": "node dist/src/index.js",
-    "prestart:prod": "npm run build:all",
     "build:all": "npm run build:dashboard && npm run build",
     "start:local": "tsx src/index.ts"
   },

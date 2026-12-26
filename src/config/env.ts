@@ -3,6 +3,7 @@ import { z } from "zod";
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   HOST: z.string().default("127.0.0.1"),
+  AERIS_PUBLIC_ORIGIN: z.string().url().optional(),
   PORT: z.coerce.number().int().min(1).max(65_535).default(3400),
   DATA_DIR: z.string().default("./data"),
   AERIS_SESSION_KEY: z.string().optional(),

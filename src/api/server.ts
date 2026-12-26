@@ -10,14 +10,28 @@ import type { ZaloGateway } from "../gateway/interface.js";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import os from "node:os";
+import type { OwnerConfigManager } from "../config/owner.js";
+import { ProcessMetricsSampler } from "../metrics/process.js";
 
-export async function createServer(agent: AgentEngine, options: { auth: AdminAuth; host: string; port: number; groups?: GroupRepository; dashboardDir?: string; gateway?: ZaloGateway; durable?: DurableMessageRepository; startupError?: string; allowExternalAi?: boolean }): Promise<FastifyInstance> {
+export async function createServer(agent: AgentEngine, options: { auth: AdminAuth; host: string; port: number; groups?: GroupRepository; dashboardDir?: string; gateway?: ZaloGateway; durable?: DurableMessageRepository; startupError?: string; allowExternalAi?: boolean; ownerConfig?: OwnerConfigManager; trustedOrigin?: string }): Promise<FastifyInstance> {
   const app = Fastify({ logger: true, bodyLimit: 32 * 1024, trustProxy: false });
   const startedAt = Date.now();
+  const processMetrics = new ProcessMetricsSampler();
+  const requestMetrics = { count: 0, totalLatencyMs: 0, maxLatencyMs: 0 };
+  const requestStartedAt = new WeakMap<object, number>();
   app.log.info({ dashboardDir: options.dashboardDir ?? "dashboard" }, "dashboard root");
   await app.register(cookie);
   await app.register(helmet, { contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], objectSrc: ["'none'"], baseUri: ["'self'"] } } });
   await app.register(rateLimit, { max: 120, timeWindow: "1 minute" });
+  app.addHook("onRequest", async (request) => { requestStartedAt.set(request, Date.now()); });
+  app.addHook("onResponse", async (request) => {
+    const started = requestStartedAt.get(request);
+    if (started === undefined) return;
+    const latencyMs = Date.now() - started;
+    requestMetrics.count += 1;
+    requestMetrics.totalLatencyMs += latencyMs;
+    requestMetrics.maxLatencyMs = Math.max(requestMetrics.maxLatencyMs, latencyMs);
+  });
   app.post("/api/auth/login", async (request, reply) => {
     const session = await options.auth.login(request.ip, request.body);
     if (!session) return reply.code(401).send({ error: "invalid_credentials_or_rate_limited" });
@@ -48,11 +62,17 @@ export async function createServer(agent: AgentEngine, options: { auth: AdminAut
       let url: URL;
       try { url = new URL(origin); } catch { return reply.code(403).send({ error: "origin_rejected" }); }
       const host = request.headers.host;
-      if ((url.hostname !== "localhost" && url.hostname !== "127.0.0.1" && url.hostname !== "::1") || (url.protocol !== "http:" && url.protocol !== "https:")) return reply.code(403).send({ error: "origin_rejected" });
+      const localOrigin = (url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "::1") && (url.protocol === "http:" || url.protocol === "https:");
+      if (!localOrigin && (!options.trustedOrigin || origin !== options.trustedOrigin)) return reply.code(403).send({ error: "origin_rejected" });
     }
   });
 
-  app.get("/api/health", async () => ({ ok: true, uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000), database: options.durable ? "open" : "not_configured", gateway: options.gateway?.getConnectionState?.() ?? "DISCONNECTED" }));
+  app.get("/api/health", async (_request, reply) => {
+    const gateway = options.gateway?.getConnectionState?.() ?? "DISCONNECTED";
+    const healthy = !options.startupError;
+    if (!healthy) reply.code(503);
+    return { ok: healthy, uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000), database: options.durable ? "open" : "not_configured", gateway, ...(options.startupError ? { error: options.startupError } : {}) };
+  });
   app.get("/api/meta", async () => ({ version: process.env.npm_package_version ?? "0.2.0" }));
   app.get("/manifest.webmanifest", async (_request, reply) => {
     try { return reply.type("application/manifest+json; charset=utf-8").send(await readFile(resolve(options.dashboardDir ?? "dashboard", "manifest.webmanifest"), "utf8")); }
@@ -89,11 +109,8 @@ export async function createServer(agent: AgentEngine, options: { auth: AdminAut
     catch { return reply.code(404).send({ error: "not_found" }); }
   });
   app.get("/api/status", async () => {
-    const cpu = os.cpus();
-    const total = cpu.reduce((sum, item) => sum + Object.values(item.times).reduce((a, b) => a + b, 0), 0);
-    const idle = cpu.reduce((sum, item) => sum + item.times.idle, 0);
-    const memory = process.memoryUsage();
-    return { agent: agent.getStatus(), gateway: { kind: options.gateway?.kind ?? "unknown", state: options.gateway?.getConnectionState?.() ?? (agent.getStatus().connected ? "CONNECTED" : "DISCONNECTED"), error: options.startupError ?? options.gateway?.getConnectionError?.() ?? null }, aiEnabled: options.allowExternalAi ?? false, metrics: { rssBytes: memory.rss, heapUsedBytes: memory.heapUsed, systemMemoryBytes: os.totalmem(), uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000), cpuBusySinceBoot: total ? Number(((total - idle) / total).toFixed(4)) : null }, ...options.durable?.stats() };
+    const metrics = processMetrics.sample();
+    return { agent: agent.getStatus(), gateway: { kind: options.gateway?.kind ?? "unknown", state: options.gateway?.getConnectionState?.() ?? (agent.getStatus().connected ? "CONNECTED" : "DISCONNECTED"), error: options.startupError ?? options.gateway?.getConnectionError?.() ?? null }, aiEnabled: options.allowExternalAi ?? false, metrics: { ...metrics, systemMemoryBytes: os.totalmem(), startupMs: Date.now() - startedAt, requestCount: requestMetrics.count, requestAvgLatencyMs: requestMetrics.count ? Number((requestMetrics.totalLatencyMs / requestMetrics.count).toFixed(2)) : 0, requestMaxLatencyMs: requestMetrics.maxLatencyMs, queue: agent.getMetrics() }, ...options.durable?.stats() };
   });
   app.post("/api/agent/start", async (_request, reply) => {
     if (!agent.getStatus().connected) return reply.code(409).send({ error: "gateway_disconnected" });
@@ -151,6 +168,15 @@ export async function createServer(agent: AgentEngine, options: { auth: AdminAut
   });
   app.get("/api/ai/usage", async () => ({ providerConfigured: options.allowExternalAi ?? false, ...options.durable?.stats() }));
   app.get("/api/ai/settings", async () => ({ enabled: options.allowExternalAi ?? false, configuredProvider: options.allowExternalAi ? "configured" : "off", externallyProcessedGroups: options.groups?.list().filter((group) => group.enabled && group.externalAiAllowed).map((group) => group.id) ?? [], note: "Provider secrets are server-side only; enable per group and review provider retention before use." }));
+  app.get("/api/owner/config", async (_request, reply) => {
+    if (!options.ownerConfig) return reply.code(404).send({ error: "owner_config_unavailable" });
+    return options.ownerConfig.public();
+  });
+  app.patch("/api/owner/config", async (request, reply) => {
+    if (!options.ownerConfig) return reply.code(404).send({ error: "owner_config_unavailable" });
+    try { return await options.ownerConfig.update(request.body); }
+    catch { return reply.code(400).send({ error: "invalid_owner_config" }); }
+  });
   app.post<{ Params: { id: string } }>("/api/approvals/:id/reject", async (request, reply) => {
     const parsed = z.object({ id: z.string().min(1).max(512) }).safeParse(request.params);
     if (!parsed.success || !options.durable) return reply.code(400).send({ error: "invalid_request" });
@@ -169,9 +195,14 @@ export async function createServer(agent: AgentEngine, options: { auth: AdminAut
     if (!draft.trim() || draft.length > 1000) return reply.code(400).send({ error: "invalid_draft" });
     const key = `approval:${approval.id}`;
     if (!options.durable.create({ key, groupId: approval.groupId, sourceMessageId: approval.sourceMessageId })) return reply.code(409).send({ error: "already_dispatched" });
-    const result = await options.gateway.send({ groupId: approval.groupId, text: `${draft.trim()}\n\n— Aeris (automated)`, idempotencyKey: key });
-    options.durable.setOutboundStatus(key, result === "sent" ? "SENT" : "UNKNOWN");
-    return { ok: result === "sent", outcome: result };
+    try {
+      const result = await options.gateway.send({ groupId: approval.groupId, text: `${draft.trim()}\n\n— Aeris (automated)`, idempotencyKey: key });
+      options.durable.setOutboundStatus(key, result === "sent" ? "SENT" : "UNKNOWN");
+      return { ok: result === "sent", outcome: result };
+    } catch {
+      options.durable.setOutboundStatus(key, "UNKNOWN");
+      return reply.code(503).send({ error: "send_outcome_unknown" });
+    }
   });
   app.get("/api/connection/status", async () => ({ state: options.gateway?.getConnectionState?.() ?? "DISCONNECTED", error: options.startupError ?? options.gateway?.getConnectionError?.() ?? null, gateway: options.gateway?.kind ?? "unknown" }));
   app.get("/api/connection/qr", async (_request, reply) => {

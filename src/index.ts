@@ -8,9 +8,11 @@ import { createServer } from "./api/server.js";
 import { AdminAuth, hashPassword } from "./api/auth.js";
 import { ConversationIntelligence } from "./ai/decision.js";
 import { GeminiProvider, GroqProvider } from "./ai/providers.js";
+import { defaultOwnerConfig, OwnerConfigManager } from "./config/owner.js";
 
 await loadEnvironmentFile();
 const config = loadConfig();
+const ownerConfig = await OwnerConfigManager.load(defaultOwnerConfig({ aiEnabled: config.aiEnabled, allowExternalAi: config.AERIS_AI_ALLOW_EXTERNAL === "true", geminiModel: config.GEMINI_MODEL, groqModel: config.GROQ_MODEL, geminiConfigured: Boolean(config.GEMINI_API_KEY), groqConfigured: Boolean(config.GROQ_API_KEY) }), resolve(config.DATA_DIR, "owner-config.json"), { geminiConfigured: Boolean(config.GEMINI_API_KEY), groqConfigured: Boolean(config.GROQ_API_KEY) });
 const db = openDatabase(resolve(config.DATA_DIR, "aeris.sqlite"));
 const groups = new GroupRepository(db);
 const durable = new DurableMessageRepository(db);
@@ -22,7 +24,9 @@ if (config.aiEnabled && config.AERIS_AI_ALLOW_EXTERNAL === "true") {
   if (config.GROQ_API_KEY) providers.push(new GroqProvider(config.GROQ_API_KEY, config.GROQ_MODEL));
   if (config.GEMINI_API_KEY && config.GEMINI_MODEL) providers.push(new GeminiProvider(config.GEMINI_API_KEY, config.GEMINI_MODEL));
 }
-const intelligence = new ConversationIntelligence(providers, { dailyRequests: 30, monthlyRequests: 500, dailyCostUsd: config.aiEnabled ? 0.5 : 0, monthlyCostUsd: config.aiEnabled ? 5 : 0, maxInputChars: 5000, maxOutputTokens: 600, timeoutMs: 12_000 }, config.aiEnabled && config.AERIS_AI_ALLOW_EXTERNAL === "true");
+const runtimeConfig = ownerConfig.get();
+const intelligence = new ConversationIntelligence(providers, { dailyRequests: runtimeConfig.budgets.dailyRequests, monthlyRequests: runtimeConfig.budgets.monthlyRequests, dailyCostUsd: runtimeConfig.budgets.dailyCostUsd, monthlyCostUsd: runtimeConfig.budgets.monthlyCostUsd, maxInputChars: runtimeConfig.context.maxChars, maxOutputTokens: 600, timeoutMs: 12_000, systemInstructions: runtimeConfig.instructions }, config.aiEnabled && config.AERIS_AI_ALLOW_EXTERNAL === "true" && !runtimeConfig.safeMode && runtimeConfig.provider !== "off");
+ownerConfig.onChange((next) => intelligence.updateSettings({ enabled: config.aiEnabled && config.AERIS_AI_ALLOW_EXTERNAL === "true" && !next.safeMode && next.provider !== "off", budget: { dailyRequests: next.budgets.dailyRequests, monthlyRequests: next.budgets.monthlyRequests, dailyCostUsd: next.budgets.dailyCostUsd, monthlyCostUsd: next.budgets.monthlyCostUsd, maxInputChars: next.context.maxChars, systemInstructions: next.instructions }, contextMessages: next.context.maxMessages }));
 if (config.AERIS_GATEWAY === "zalo") await (gateway as ZaloJsGateway).restoreSession();
 const agent = new AgentEngine(gateway, {
   decide: async (message, group) => intelligence.decide(message, group, durable.recentContext(group.id).map((entry) => `${entry.senderId}: ${entry.content}`)),
@@ -46,7 +50,7 @@ if (config.NODE_ENV !== "test") {
   if (!config.AERIS_ADMIN_PASSWORD) throw new Error("Set AERIS_ADMIN_PASSWORD in .env before starting Aeris");
   const password = config.AERIS_ADMIN_PASSWORD;
   const auth = new AdminAuth({ passwordHash: await hashPassword(password), secureCookie: config.NODE_ENV === "production" });
-  const server = await createServer(agent, { auth, host: config.HOST, port: config.PORT, groups, dashboardDir: resolve("dist/dashboard"), gateway, durable, ...(gatewayStartError ? { startupError: gatewayStartError } : {}), allowExternalAi: config.AERIS_AI_ALLOW_EXTERNAL === "true" });
+  const server = await createServer(agent, { auth, host: config.HOST, port: config.PORT, groups, dashboardDir: resolve("dist/dashboard"), gateway, durable, ...(gatewayStartError ? { startupError: gatewayStartError } : {}), allowExternalAi: config.AERIS_AI_ALLOW_EXTERNAL === "true", ownerConfig, ...(config.AERIS_PUBLIC_ORIGIN ? { trustedOrigin: config.AERIS_PUBLIC_ORIGIN } : {}) });
   const shutdown = async () => {
     await server.close();
     clearInterval(cleanupTimer);

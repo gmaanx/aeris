@@ -1,5 +1,6 @@
 import type { Decision, GroupConfig, IncomingMessage } from "../shared/types.js";
 import type { ZaloGateway } from "../gateway/interface.js";
+import { hasOwnerMention } from "../ai/decision.js";
 
 export interface AgentState {
   enabled: boolean;
@@ -34,6 +35,7 @@ export class AgentEngine {
   private readonly lastReplyAt = new Map<string, number>();
   private readonly groupReplyTimes = new Map<string, number[]>();
   private readonly globalReplyTimes: number[] = [];
+  private readonly recentMessages = new Map<string, Array<{ message: IncomingMessage; receivedAt: number }>>();
   private readonly maxSeenIds: number;
   private readonly maxPending: number;
   private unsubscribe: (() => void) | undefined;
@@ -45,6 +47,9 @@ export class AgentEngine {
   }
 
   getStatus(): Readonly<AgentState> { return { ...this.state }; }
+  getMetrics(): { pending: number; seen: number; maxPending: number; maxSeenIds: number } {
+    return { pending: this.pending.size, seen: this.seen.size, maxPending: this.maxPending, maxSeenIds: this.maxSeenIds };
+  }
   listGroups(): GroupConfig[] { return [...this.groups.values()].map((group) => ({ ...group })); }
   getGroup(id: string): GroupConfig | undefined { const group = this.groups.get(id); return group && { ...group }; }
 
@@ -112,9 +117,19 @@ export class AgentEngine {
     this.remember(message.id);
 
     if (group.mode === "MONITOR") return this.log("event.monitored", message);
-    if ((group.mode === "MENTION" || group.mode === "SMART") && !message.mentionOwner && !message.ownerReply && !message.replyToId) return this.log("event.ignored", message);
+    if ((group.mode === "MENTION" || group.mode === "SMART") && !hasOwnerMention(message)) return this.log("event.ignored", message);
     if (this.pending.size >= this.maxPending && !this.pending.has(message.groupId)) return this.log("event.queue.full", message);
-    this.options.onMessage?.(structuredClone(message), { ...group });
+    const now = Date.now();
+    const buffered = (this.recentMessages.get(message.groupId) ?? []).filter((item) => now - item.receivedAt < 2_000);
+    buffered.push({ message, receivedAt: now });
+    while (buffered.length > 4) buffered.shift();
+    this.recentMessages.set(message.groupId, buffered);
+    while (this.recentMessages.size > 1_000) this.recentMessages.delete(this.recentMessages.keys().next().value!);
+    // Coalesce quick successive fragments from the same sender so "@Aeris ..." + follow-up
+    // is understood as one request, while retaining the latest id for idempotent dispatch.
+    const aggregate = buffered.length > 1 && buffered.slice(0, -1).every((item) => item.message.senderId === message.senderId)
+      ? { ...message, text: buffered.map((item) => item.message.text.trim()).filter(Boolean).join("\n") }
+      : message;
     const existing = this.pending.get(message.groupId);
     existing?.abort();
 
@@ -124,8 +139,9 @@ export class AgentEngine {
     const groupRevision = group.revision;
     try {
       const decision = group.mode === "RULE"
-        ? this.options.rule?.(structuredClone(message), { ...group }) ?? { action: "IGNORE" as const, reason: "No matching deterministic rule" }
-        : await this.options.decide(structuredClone(message), { ...group });
+        ? this.options.rule?.(structuredClone(aggregate), { ...group }) ?? { action: "IGNORE" as const, reason: "No matching deterministic rule" }
+        : await this.options.decide(structuredClone(aggregate), { ...group });
+      this.options.onMessage?.(structuredClone(aggregate), { ...group });
       if (controller.signal.aborted || !this.authorizedNow(message.groupId, revision, groupRevision)) {
         return this.log("dispatch.cancelled", message);
       }
@@ -161,6 +177,8 @@ export class AgentEngine {
       this.options.context?.addContext(message.groupId, message.id, message.senderId, message.text);
       this.log(result === "sent" ? "dispatch.sent" : "dispatch.unknown_no_retry", message);
     } catch {
+      const outboundKey = `aeris:${message.groupId}:${message.id}`;
+      this.options.outbound?.setOutboundStatus(outboundKey, "UNKNOWN");
       this.log("decision.failed_closed", message);
     } finally {
       if (this.pending.get(message.groupId) === controller) this.pending.delete(message.groupId);
@@ -199,6 +217,8 @@ export class AgentEngine {
         this.pending.delete(id);
       }
     }
+    if (!groupId) this.recentMessages.clear();
+    else this.recentMessages.delete(groupId);
   }
 
   private log(kind: string, message?: IncomingMessage): void {

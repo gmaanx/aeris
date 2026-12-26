@@ -158,6 +158,8 @@ export class ZaloJsGateway implements ZaloGateway {
         loginRejected = "QR login was declined";
         rejectLogin(new Error(loginRejected));
       } else if (event.type === LoginQRCallbackEventType.QRCodeExpired) {
+        this.qr = undefined;
+        rejectLogin(new Error("QR login expired; request a new code"));
         onQr({ imageDataUrl: "", expiresAt: Date.now() });
       }
     };
@@ -167,6 +169,8 @@ export class ZaloJsGateway implements ZaloGateway {
         this.error = "QR login expired; request a new code";
         this.state = "DISCONNECTED";
         this.generation += 1;
+        this.loginPromise = undefined;
+        rejectLogin(new Error("QR login expired; request a new code"));
         this.emitState();
       }
     }, this.qrTtlMs);

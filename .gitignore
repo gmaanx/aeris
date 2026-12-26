@@ -15,3 +15,5 @@ logs/
 *.db
 *.log
 qr.png
+.aeris.pid
+logs/aeris-console.log
